@@ -3,13 +3,14 @@
 // repeat visits and works even with a flaky connection. Listing data itself
 // always comes fresh from Supabase — only the static site files are cached.
 
-const CACHE_NAME = 'mayorcity-emart-v15';
+const CACHE_NAME = 'mayorcity-emart-v16';
 
 const APP_SHELL = [
   '/',
   '/index.html',
   '/style.css',
   '/script.js',
+  '/welcome-tour.js',
   '/config.js',
   '/manifest.json',
   '/icon-192.png',
