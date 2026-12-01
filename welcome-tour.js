@@ -163,7 +163,20 @@
     '[data-theme="dark"] .wt-dot.on{background:#38bdf8;}' +
     '[data-theme="dark"] .wt-btn-back{background:#334155;color:#e2e8f0;}' +
     '@media (prefers-reduced-motion:reduce){.wt-card,.wt-dim{animation:none}.wt-spot{transition:none}}' +
-    '@media (max-width:600px){.wt-help-btn{padding:10px 14px;font-size:13px;bottom:16px}}';
+    '.wt-head{display:block;}' +
+    '.wt-card.wt-center{width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);}' +
+    '.wt-card.wt-sheet{left:0;right:0;top:auto;bottom:0;width:100%;transform:none;border-radius:20px 20px 0 0;max-height:70vh;max-height:70dvh;padding:14px 18px calc(14px + env(safe-area-inset-bottom,0px));animation:wtSlide .28s ease;-webkit-overflow-scrolling:touch;}' +
+    '.wt-sheet .wt-head{display:flex;align-items:center;gap:12px;margin-bottom:8px;}' +
+    '.wt-sheet .wt-icon{width:42px;height:42px;font-size:22px;margin:0;border-radius:12px;flex:none;}' +
+    '.wt-sheet .wt-title{margin:0;font-size:18px;}' +
+    '.wt-sheet .wt-body{font-size:14px;line-height:1.5;}' +
+    '.wt-sheet .wt-dots{margin:10px 0;}' +
+    '.wt-sheet .wt-btn{min-height:44px;}' +
+    '.wt-btn{min-height:40px;}' +
+    '@keyframes wtSlide{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}' +
+    '@media (max-width:600px){.wt-help-btn{padding:10px 14px;font-size:13px;bottom:calc(16px + env(safe-area-inset-bottom,0px));left:12px}.wt-card{padding:18px 16px 14px}.wt-title{font-size:18px}.wt-body{font-size:14px}}' +
+    '@media (max-width:360px){.wt-btn{padding:10px 12px;font-size:13px}.wt-sheet .wt-body{font-size:13.5px}}' +
+    '@media (min-width:900px){.wt-card{width:min(440px,calc(100vw - 28px))}}';
 
   function injectStyles() {
     if ($('#wt-styles')) return;
@@ -174,7 +187,7 @@
   }
 
   // ---------- tour engine ----------
-  var layer, dim, spot, card, steps, idx, active = false, onReposition;
+  var layer, dim, spot, card, steps, idx, active = false, onReposition, onRotate, onTouch;
 
   function buildSteps() {
     var member = isSignedIn();
@@ -212,8 +225,15 @@
     document.body.appendChild(layer);
     document.body.style.overflow = 'hidden';
 
-    onReposition = function () { place(); };
+    // Resize (e.g. phone URL bar showing/hiding) only re-positions; a rotation re-centres the target.
+    onReposition = function () { place(false); };
+    onRotate = function () { setTimeout(function () { place(true); }, 250); };
     window.addEventListener('resize', onReposition);
+    window.addEventListener('orientationchange', onRotate);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', onReposition);
+    // Stop the page behind from scrolling on touch devices (iOS ignores overflow:hidden).
+    onTouch = function (e) { if (card && !card.contains(e.target)) e.preventDefault(); };
+    layer.addEventListener('touchmove', onTouch, { passive: false });
     document.addEventListener('keydown', onKey);
 
     render();
@@ -224,6 +244,8 @@
     active = false;
     safeSet(SEEN_KEY, '1');
     window.removeEventListener('resize', onReposition);
+    window.removeEventListener('orientationchange', onRotate);
+    if (window.visualViewport) window.visualViewport.removeEventListener('resize', onReposition);
     document.removeEventListener('keydown', onKey);
     document.body.style.overflow = '';
     if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
@@ -258,8 +280,8 @@
 
     var primaryLabel = step.primary || (last ? 'Done' : 'Next');
     var html =
-      '<div class="wt-icon" aria-hidden="true">' + step.icon + '</div>' +
-      '<h3 class="wt-title">' + step.title + '</h3>' +
+      '<div class="wt-head"><div class="wt-icon" aria-hidden="true">' + step.icon + '</div>' +
+      '<h3 class="wt-title">' + step.title + '</h3></div>' +
       '<div class="wt-body">' + step.body + '</div>';
 
     if (step.finalGuestCta && !isSignedIn()) {
@@ -290,55 +312,80 @@
       if (b) b.click();
     });
 
-    // Scroll target into view, then position once it has settled.
-    var target = step.target ? $(step.target) : null;
-    if (target && isVisible(target)) {
-      document.body.style.overflow = '';
-      var r = target.getBoundingClientRect();
-      var offscreen = r.top < 70 || r.bottom > window.innerHeight - 70;
-      if (offscreen) {
-        var y = window.pageYOffset + r.top - Math.max(90, window.innerHeight * 0.18);
-        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
-      }
-      document.body.style.overflow = 'hidden';
-      setTimeout(place, offscreen ? 450 : 30);
-    } else {
-      place();
-    }
+    place(true);
     var primary = card.querySelector('[data-wt="next"]');
     if (primary) primary.focus({ preventScroll: true });
   }
 
+  function isSheet() {
+    return window.innerWidth <= 600 || window.innerHeight <= 480;
+  }
+
+  function jump(dy) {
+    if (!dy) return;
+    try { window.scrollBy({ top: dy, left: 0, behavior: 'instant' }); }
+    catch (e) { window.scrollBy(0, dy); }
+  }
+
   // Positions the spotlight + card for the current step.
-  function place() {
+  // doScroll: bring the target into the clear area (only on step change).
+  function place(doScroll) {
     if (!active || !card) return;
     var step = steps[idx];
     var target = step.target ? $(step.target) : null;
-    var pad = 8, vw = window.innerWidth, vh = window.innerHeight;
+    var vw = window.innerWidth, vh = window.innerHeight, pad = 8;
 
+    // No target (or hidden): a centered card over a dimmed page.
     if (!target || !isVisible(target)) {
       spot.style.display = 'none';
       dim.style.display = '';
       card.className = 'wt-card wt-center';
-      card.style.left = card.style.top = '';
+      card.style.left = card.style.top = card.style.transform = '';
       return;
     }
 
+    var sheet = isSheet();
+    card.className = 'wt-card' + (sheet ? ' wt-sheet' : '');
+    card.style.left = card.style.top = card.style.transform = '';
+    var ch = card.offsetHeight, cw = card.offsetWidth;
+
+    // The clear area is where the target may sit without being covered.
+    var clearTop = 12;
+    var clearBottom = sheet ? vh - ch - 12 : vh - 12;
+    if (sheet && clearBottom < 120) clearBottom = Math.max(120, vh * 0.35);
+    var clearH = clearBottom - clearTop;
+
     var r = target.getBoundingClientRect();
-    // Cap very tall targets (e.g. the whole listings section) to the viewport.
-    var top = Math.max(r.top, 8);
-    var bottom = Math.min(r.bottom, vh - 8);
-    var h = Math.max(bottom - top, 40);
+    if (doScroll) {
+      if (r.height > clearH * 0.8) {
+        jump(r.top - clearTop - pad);                       // tall target: align its top
+      } else if (sheet) {
+        if (r.top < clearTop || r.bottom > clearBottom) {   // phone: centre it above the sheet
+          jump(r.top - (clearTop + (clearH - r.height) / 2));
+        }
+      } else if (r.top < 70 || r.bottom > vh - 70) {        // laptop: centre vertically
+        jump(r.top - Math.max(90, (vh - r.height) / 2));
+      }
+      r = target.getBoundingClientRect();
+    }
+
+    // Spotlight (clipped to the clear area so it never runs under the sheet).
+    var top = Math.max(r.top, 6);
+    var bottom = Math.min(r.bottom, sheet ? clearBottom : vh - 6);
+    var h = Math.max(bottom - top, 36);
+    var left = Math.max(r.left, 6);
+    var right = Math.min(r.right, vw - 6);
 
     dim.style.display = 'none';          // the spotlight's shadow does the dimming
     spot.style.display = 'block';
-    spot.style.left = (r.left - pad) + 'px';
+    spot.style.left = (left - pad) + 'px';
     spot.style.top = (top - pad) + 'px';
-    spot.style.width = (r.width + pad * 2) + 'px';
+    spot.style.width = (right - left + pad * 2) + 'px';
     spot.style.height = (h + pad * 2) + 'px';
 
-    card.className = 'wt-card';
-    var cw = card.offsetWidth, ch = card.offsetHeight;
+    if (sheet) return;                   // bottom sheet is positioned by CSS
+
+    // Laptop/tablet: float the card beside the target.
     var spaceBelow = vh - (top + h + pad);
     var spaceAbove = top - pad;
     var cTop;
@@ -346,9 +393,8 @@
     else if (spaceAbove >= ch + 16) cTop = top - pad - ch - 14;
     else cTop = Math.max(14, vh - ch - 14);   // no room: dock at the bottom
 
-    var cLeft = r.left + r.width / 2 - cw / 2;
+    var cLeft = (left + right) / 2 - cw / 2;
     cLeft = Math.max(14, Math.min(cLeft, vw - cw - 14));
-
     card.style.transform = 'none';
     card.style.left = cLeft + 'px';
     card.style.top = cTop + 'px';
